@@ -16,6 +16,10 @@ RIRS = {
 }
 
 
+class RirFetchError(Exception):
+    """Raised when one or more RIRs could not be pulled."""
+
+
 class RirFetcher:
     def __init__(self, merge: bool, proxy: str | None):
         self.__logger = logging.getLogger(self.__class__.__name__)
@@ -37,23 +41,38 @@ class RirFetcher:
     def __fetch(self) -> Dict[str, List[str]]:
         sources = RIRS
 
+        # The proxies mapping is keyed by the scheme of the *target* URL, and every
+        # RIR URL is HTTPS, so the proxy must be registered for "https" too.
+        proxies = (
+            {"http": self.__proxy, "https": self.__proxy} if self.__proxy else None
+        )
+
         data = {}
+        failed = []
         for registry, url in sources.items():
             try:
                 self.__logger.info(
                     f"Pulling IP ranges from {registry}.", extra={"registry": registry}
                 )
-                response = requests.get(
-                    url,
-                    timeout=30,
-                    proxies=({"http": self.__proxy} if self.__proxy else None),
-                )
+                response = requests.get(url, timeout=30, proxies=proxies)
                 response.raise_for_status()
-                data[registry] = response.text.splitlines()
-            except requests.RequestException as e:
+                lines = response.text.splitlines()
+                if not lines:
+                    raise requests.RequestException(f"Empty response from {url}")
+                data[registry] = lines
+            except requests.RequestException:
                 self.__logger.exception(
                     f"Error pulling {registry} data.", extra={"registry": registry}
                 )
+                failed.append(registry)
+
+        # A partial dataset would overwrite every country that also appears in the
+        # registries that did respond with truncated data, so refuse to continue.
+        if failed:
+            raise RirFetchError(
+                f"Failed to pull data from: {', '.join(failed)}. "
+                "Nothing was saved, to avoid writing incomplete CIDRs."
+            )
 
         return data
 

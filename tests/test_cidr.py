@@ -1,4 +1,7 @@
+import os
 import subprocess
+
+import pytest
 
 
 def test_help_output():
@@ -49,6 +52,10 @@ def test_cidr_count():
     assert "RU: " in result.stdout
 
 
+@pytest.mark.skipif(
+    os.environ.get("CIDRE_FIREWALL_TESTS") != "1",
+    reason="Changes the host firewall and needs root; set CIDRE_FIREWALL_TESTS=1 to run.",
+)
 def test_firewall_reject():
     result = subprocess.run(
         ["cidre", "cidr", "pull", "--merge"],

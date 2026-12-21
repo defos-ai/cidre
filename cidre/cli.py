@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import sys
 
 from cidre import (
     rir_fetcher,
@@ -38,6 +39,10 @@ def pull(merge: bool, proxy: str | None, store: str) -> bool:
         cidr_store.FsCidrStore(store).save(cidrs)
 
         return True
+    except rir_fetcher.RirFetchError as e:
+        logging.getLogger(__name__).error(str(e))
+
+        return False
     except:
         logger = logging.getLogger(__name__)
         logger.exception(
@@ -200,6 +205,7 @@ def main():
                 print("Pulling complete ✅")
             else:
                 print("Oh no! Pulling failed ❌")
+                sys.exit(1)
         elif args.cidre_subcommand == "count":
             counter = count(args.countries, args.cidr_store)
             total = 0
@@ -212,6 +218,7 @@ def main():
                 print(f"Total: {total}")
             else:
                 print("Oh no! Counting failed ❌")
+                sys.exit(1)
         else:
             print_title(cidr_parser)
     elif args.command == "firewall":
@@ -230,6 +237,8 @@ def main():
                 print("Applying complete ✅")
             else:
                 print("Oh no! Applying failed ❌")
+                print("")
+                sys.exit(1)
 
             print("")
         else:
