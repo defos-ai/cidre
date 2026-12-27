@@ -4,6 +4,8 @@ import argparse
 import logging
 import sys
 
+from urllib.parse import urlsplit
+
 from cidre import (
     rir_fetcher,
     cidr_store,
@@ -12,6 +14,8 @@ from cidre import (
     iptables_firewall,
     cidr_counter,
 )
+
+from cidre.cidrs.cidr_file import InvalidCidrFile
 
 from typing import List, Dict
 from enum import Enum
@@ -29,6 +33,36 @@ def country_code(value: str):
             f"Invalid country code: {value}. Choose from {', '.join(countries.ISO_3166_1_ALPHA_2_CODES)}"
         )
     return value
+
+
+def proxy_url(value: str) -> str | None:
+    """Validate --proxy without echoing it back: it usually holds credentials."""
+    value = value.strip()
+    if not value:
+        return None
+
+    # Like requests, treat a bare "user:pass@host:port" as an HTTP proxy.
+    candidate = value if "://" in value else f"http://{value}"
+
+    try:
+        parts = urlsplit(candidate)
+        port = parts.port
+    except ValueError:
+        parts, port = None, None
+
+    if (
+        parts is None
+        or parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or port is None
+        or parts.path not in ("", "/")
+    ):
+        raise argparse.ArgumentTypeError(
+            "Invalid proxy URL (value hidden). "
+            "Expected http(s)://[user:password@]host:port."
+        )
+
+    return candidate
 
 
 def pull(merge: bool, proxy: str | None, store: str) -> bool:
@@ -77,6 +111,12 @@ def apply(firewall: Firewall, action: str, countries: List[str], store: str) -> 
             iptables = iptables_firewall.IpTablesFirewall(store)
 
             return iptables.apply(action, countries)
+    except InvalidCidrFile as e:
+        logging.getLogger(__name__).error(
+            f"Refusing to apply rules: {e}. Re-pull with: `cidre cidr pull --merge`"
+        )
+
+        return False
     except:
         logger = logging.getLogger(__name__)
         logger.exception(
@@ -126,7 +166,7 @@ def main():
     pull_parser.add_argument(
         "-p",
         "--proxy",
-        type=str,
+        type=proxy_url,
         help="The proxy to make requests RIRs",
     )
     pull_parser.add_argument(

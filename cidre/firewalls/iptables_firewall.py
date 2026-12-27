@@ -1,8 +1,16 @@
 import logging
 import shutil
 import subprocess
-from pathlib import Path
+
 from typing import List
+
+from cidre.cidrs.cidr_file import cidr_path, read_cidrs
+
+IPTABLES_ACTIONS = {
+    "deny": "DROP",
+    "reject": "REJECT",
+    "allow": "ACCEPT",
+}
 
 
 class IpTablesFirewall:
@@ -11,6 +19,11 @@ class IpTablesFirewall:
         self.__logger = logging.getLogger(self.__class__.__name__)
 
     def apply(self, action: str, country_codes: List[str]) -> bool:
+        if action not in IPTABLES_ACTIONS:
+            raise ValueError(
+                f"Unknown action {action!r}. Choose from {tuple(IPTABLES_ACTIONS)}."
+            )
+
         if not shutil.which("ipset") or not shutil.which("iptables"):
             self.__logger.error(
                 "Error: ipset or iptables is not installed on this system."
@@ -20,49 +33,53 @@ class IpTablesFirewall:
             )
             return False
 
+        ok = True
         for country_code in country_codes:
-            self.__apply_one(action, country_code.lower())
+            ok = self.__apply_one(action, country_code.lower()) and ok
 
-        return True
+        return ok
 
-    def __apply_one(self, action: str, country_code: str):
+    def __apply_one(self, action: str, country_code: str) -> bool:
+        # Read and validate both files before touching the firewall.
+        to_apply = {}
         for ip_version in ["ipv4", "ipv6"]:
-            cidr_file = Path(self.__base_folder) / ip_version / f"{country_code}.cidr"
-
-            if not cidr_file.exists():
-                self.__logger.error(
-                    f"CIDR file not found for {country_code.upper()} in {ip_version}."
-                )
-                self.__logger.error("You can pull it with: `cidre pull --merge`")
-                return
-
-            with open(cidr_file, "r") as f:
-                cidr_blocks = [line.strip() for line in f.readlines() if line.strip()]
+            cidr_file = cidr_path(self.__base_folder, ip_version, country_code)
+            cidr_blocks = read_cidrs(cidr_file, ip_version)
 
             if not cidr_blocks:
-                self.__logger.error(
-                    f"No CIDR blocks found for {country_code.upper()} in {ip_version}."
+                state = "not found" if cidr_blocks is None else "empty"
+                self.__logger.warning(
+                    f"Warning: {ip_version} CIDR file {state} for "
+                    f"{country_code.upper()} ({cidr_file}); skipping {ip_version}."
                 )
-                return
+                continue
 
+            to_apply[ip_version] = cidr_blocks
+
+        if not to_apply:
+            self.__logger.error(
+                f"Error: no CIDRs applied for {country_code.upper()}. "
+                "You can pull them with: `cidre cidr pull --merge`"
+            )
+            return False
+
+        for ip_version, cidr_blocks in to_apply.items():
             set_name = f"cidre_{country_code}_blocklist_{ip_version}"
 
             self.__create_ipset(set_name, ip_version)
             self.__add_to_ipset(set_name, cidr_blocks)
             self.__apply_iptables(set_name, action, ip_version)
 
+        return True
+
     def __create_ipset(self, set_name: str, ip_version: str):
         self.__logger.info(f"🛠 Creating IPSet {set_name} (if not exists)...")
 
-        if ip_version == "ipv4":
-            subprocess.run(
-                ["ipset", "create", set_name, "hash:net", "-exist"], check=True
-            )
-        elif ip_version == "ipv6":
-            subprocess.run(
-                ["ipset", "create", set_name, "hash:net", "family", "inet6", "-exist"],
-                check=True,
-            )
+        family = "inet" if ip_version == "ipv4" else "inet6"
+        subprocess.run(
+            ["ipset", "create", set_name, "hash:net", "family", family, "-exist"],
+            check=True,
+        )
 
     def __add_to_ipset(self, set_name: str, cidr_blocks: List[str]):
         self.__logger.info(f"IPSet ({set_name}): Adding {len(cidr_blocks)} CIDRs...")
@@ -73,27 +90,27 @@ class IpTablesFirewall:
             self.__logger.debug(f"IPSet ({set_name}): Added {cidr}")
 
     def __apply_iptables(self, set_name: str, action: str, ip_version: str):
-        iptables_action = {
-            "deny": "DROP",
-            "reject": "REJECT",
-            "allow": "ACCEPT",
-        }.get(action)
+        binary = "iptables" if ip_version == "ipv4" else "ip6tables"
+        rule = [
+            "INPUT",
+            "-m",
+            "set",
+            "--match-set",
+            set_name,
+            "src",
+            "-j",
+            IPTABLES_ACTIONS[action],
+        ]
 
-        self.__logger.info(
-            f"Applying iptables rule: {action.upper()} for {set_name}..."
+        # Skip if the rule is already there, so re-running doesn't stack duplicates.
+        exists = subprocess.run(
+            [binary, "-C", *rule],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
-        subprocess.run(
-            [
-                "iptables" if ip_version == "ipv4" else "ip6tables",
-                "-I",
-                "INPUT",
-                "-m",
-                "set",
-                "--match-set",
-                set_name,
-                "src",
-                "-j",
-                iptables_action,
-            ],
-            check=True,
-        )
+        if exists.returncode == 0:
+            self.__logger.info(f"{binary} rule for {set_name} already present.")
+            return
+
+        self.__logger.info(f"Applying {binary} rule: {action.upper()} for {set_name}...")
+        subprocess.run([binary, "-I", *rule], check=True)

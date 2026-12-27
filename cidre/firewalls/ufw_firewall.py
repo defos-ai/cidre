@@ -2,8 +2,11 @@ import logging
 import subprocess
 import shutil
 
-from pathlib import Path
 from typing import List
+
+from cidre.cidrs.cidr_file import cidr_path, read_cidrs
+
+ACTIONS = ("allow", "deny", "reject")
 
 
 class UfwFirewall:
@@ -12,40 +15,52 @@ class UfwFirewall:
         self.__logger = logging.getLogger(self.__class__.__name__)
 
     def apply(self, action: str, country_codes: List[str]) -> bool:
+        if action not in ACTIONS:
+            raise ValueError(f"Unknown action {action!r}. Choose from {ACTIONS}.")
+
         if not shutil.which("ufw"):
             self.__logger.error("Error: UFW is not installed on this system.")
             self.__logger.error("You can install it with: `sudo apt install ufw`")
             return False
 
+        ok = True
         for country_code in country_codes:
-            self.__apply_one(action, country_code)
+            ok = self.__apply_one(action, country_code) and ok
 
-        return True
+        return ok
 
-    def __apply_one(self, action: str, country_code: str):
+    def __apply_one(self, action: str, country_code: str) -> bool:
+        applied = 0
 
+        # Read and validate both files before touching the firewall, so an invalid
+        # file never leaves a country half-applied.
+        to_apply = {}
         for ip_version in ["ipv4", "ipv6"]:
-            cidr_file = (
-                Path(self.__base_folder) / ip_version / f"{country_code.lower()}.cidr"
-            )
-
-            if not Path.exists(cidr_file):
-                self.__logger.error(
-                    f"Error: CIDR file not found for {country_code.upper()} in {ip_version}."
-                )
-                self.__logger.error("You can pull it with: `cidre pull --merge`")
-                return
-
-            with open(cidr_file, "r") as f:
-                cidr_blocks = [line.strip() for line in f.readlines() if line.strip()]
+            cidr_file = cidr_path(self.__base_folder, ip_version, country_code)
+            cidr_blocks = read_cidrs(cidr_file, ip_version)
 
             if not cidr_blocks:
-                self.__logger.error(
-                    f"Error: No CIDR blocks found for {country_code.upper()} in {ip_version}."
+                state = "not found" if cidr_blocks is None else "empty"
+                self.__logger.warning(
+                    f"Warning: {ip_version} CIDR file {state} for "
+                    f"{country_code.upper()} ({cidr_file}); skipping {ip_version}."
                 )
-                return
+                continue
 
+            to_apply[ip_version] = cidr_blocks
+
+        for ip_version, cidr_blocks in to_apply.items():
             for cidr in cidr_blocks:
-                rule = f"ufw {action} from {cidr}"
-                self.__logger.info(f"Executing: {rule}")
-                subprocess.run(rule, shell=True, check=True)
+                command = ["ufw", action, "from", cidr]
+                self.__logger.info(f"Executing: {' '.join(command)}")
+                subprocess.run(command, check=True)
+                applied += 1
+
+        if not applied:
+            self.__logger.error(
+                f"Error: no CIDRs applied for {country_code.upper()}. "
+                "You can pull them with: `cidre cidr pull --merge`"
+            )
+            return False
+
+        return True

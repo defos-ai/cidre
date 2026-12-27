@@ -5,20 +5,30 @@ on:
     - cron: '0 * * * *'  # Runs every hour at minute 0
   workflow_dispatch:  # Allows manual trigger
 
+# Only what's needed to push the updated data back to the repository.
+permissions:
+  contents: write
+
+# Never let two runs race to push.
+concurrency:
+  group: compile-cidrs
+  cancel-in-progress: false
+
 jobs:
   compile_cidrs:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: true  # Needed for GitHub Actions to push changes
+          persist-credentials: true  # Needed to push the updated data
 
       - name: Set Up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.13'  # Use your preferred Python version
+          python-version: '3.13'
 
       - name: Install Dependencies
         run: |
@@ -28,19 +38,18 @@ jobs:
         env:
           PROXY: ${{ secrets.PROXY }}
         run: |
-          python -m cidre.cli cidr pull --merge --proxy "$PROXY" 
+          python -m cidre.cli cidr pull --merge --proxy "$PROXY"
 
       - name: Check for Changes
         run: |
-          git diff --quiet || echo "CHANGES_DETECTED=true" >> $GITHUB_ENV
+          git diff --quiet -- output/ || echo "CHANGES_DETECTED=true" >> "$GITHUB_ENV"
 
       - name: Commit and Push Changes
         if: env.CHANGES_DETECTED == 'true'
         run: |
-          git config --global user.name "GitHub Actions"
-          git config --global user.email "actions@github.com"
-          git add .
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+          # Commit the data only, never anything else the run may have left behind.
+          git add -- output/
           git commit -m "Auto-update CIDR data [$(date)]"
           git push
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
