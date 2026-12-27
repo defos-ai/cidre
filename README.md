@@ -1,9 +1,13 @@
-# CIDRE
+<p align="center">
+  <img src="https://raw.githubusercontent.com/defos-ai/cidre/main/assets/defos-cidre-cover.png" alt="DEFOS | CIDRE" width="100%">
+</p>
 
-**CIDRe** is a CLI tool that fetches **daily updated IP allocations** from **Regional Internet Registries (RIRs)**, compiles them into country-based CIDR files, and allows easy **firewall management**. Daily automatic CIDR updates **[in the repository](https://github.com/vulnebify/cidre/blob/main/output/cidr).**
+# DEFOS | CIDRE
 
-[![Compile CIDRs](https://github.com/vulnebify/cidre/actions/workflows/compile_cidrs.yml/badge.svg)](https://github.com/vulnebify/cidre/actions/workflows/compile_cidrs.yml)
-[![Publish Release to PyPI](https://github.com/vulnebify/cidre/actions/workflows/pypi_release.yml/badge.svg)](https://github.com/vulnebify/cidre/actions/workflows/pypi_release.yml)
+**CIDRe** is a CLI tool that fetches **daily updated IP allocations** from **Regional Internet Registries (RIRs)**, compiles them into country-based CIDR files, and allows easy **firewall management**. Daily automatic CIDR updates **[in the repository](https://github.com/defos-ai/cidre/blob/main/output/cidr).**
+
+[![Compile CIDRs](https://github.com/defos-ai/cidre/actions/workflows/compile_cidrs.yml/badge.svg)](https://github.com/defos-ai/cidre/actions/workflows/compile_cidrs.yml)
+[![Publish Release to PyPI](https://github.com/defos-ai/cidre/actions/workflows/pypi_release.yml/badge.svg)](https://github.com/defos-ai/cidre/actions/workflows/pypi_release.yml)
 
 [![asciicast](https://asciinema.org/a/727926.svg)](https://asciinema.org/a/727926)
 
@@ -57,7 +61,7 @@ pip install cidre-cli
 
 ### From Release
 
-Download the latest precompiled binary from the [Releases](https://github.com/vulnebify/cidre/releases) page:
+Download the latest precompiled binary from the [Releases](https://github.com/defos-ai/cidre/releases) page:
 
 ```bash
 chmod +x cidre && ./cidre
@@ -66,7 +70,7 @@ chmod +x cidre && ./cidre
 ### From Sources
 
 ```bash
-git clone https://github.com/vulnebify/cidre.git && cd cidre && python3 -m venv .venv && source .venv/bin/activate && pip install .
+git clone https://github.com/defos-ai/cidre.git && cd cidre && python3 -m venv .venv && source .venv/bin/activate && pip install .
 ```
 
 ---

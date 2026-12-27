@@ -18,7 +18,7 @@ setup(
     description="A CLI tool for fetching and managing CIDR IP ranges from RIRs with firewall integration.",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/vulnebify/cidre",
+    url="https://github.com/defos-ai/cidre",
     classifiers=[
         "Programming Language :: Python :: 3",
         "License :: OSI Approved :: MIT License",

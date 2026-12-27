@@ -80,7 +80,7 @@ def pull(merge: bool, proxy: str | None, store: str) -> bool:
     except:
         logger = logging.getLogger(__name__)
         logger.exception(
-            "Yikes! Unhandled exception. Shame on us! File ticket: https://github.com/vulnebify/cidre/issues/new"
+            "Yikes! Unhandled exception. Shame on us! File ticket: https://github.com/defos-ai/cidre/issues/new"
         )
 
         return False
@@ -94,7 +94,7 @@ def count(country_codes: List[str], store: str) -> Dict[str, Dict[str, int]]:
     except:
         logger = logging.getLogger(__name__)
         logger.exception(
-            "Yikes! Unhandled exception. Shame on us! File ticket: https://github.com/vulnebify/cidre/issues/new"
+            "Yikes! Unhandled exception. Shame on us! File ticket: https://github.com/defos-ai/cidre/issues/new"
         )
 
         return {}
@@ -120,7 +120,7 @@ def apply(firewall: Firewall, action: str, countries: List[str], store: str) -> 
     except:
         logger = logging.getLogger(__name__)
         logger.exception(
-            "Yikes! Unhandled exception. Shame on us! File ticket: https://github.com/vulnebify/cidre/issues/new"
+            "Yikes! Unhandled exception. Shame on us! File ticket: https://github.com/defos-ai/cidre/issues/new"
         )
 
         return False
@@ -129,13 +129,15 @@ def apply(firewall: Firewall, action: str, countries: List[str], store: str) -> 
 def print_title(parser: argparse.ArgumentParser):
     print(
         r"""
-  ____  ___  ____   ____   _____ 
- / ___||_ _||  _ \ |  _ \ | ____|
-| |     | | | | | || |_) ||  _|  
-| |___  | | | |_| ||  _ < | |___ 
- \____||___||____/ |_| \_\|_____|
- 
-Compile CIDRs from AFRINIC, APNIC, ARIN, LACNIC and RIPENCC. See more: https://github.com/vulnebify/cidre
+ ____  _____ _____ ___  ____    _    ____ ___ ____  ____  _____
+|  _ \| ____|  ___/ _ \/ ___|  | |  / ___|_ _|  _ \|  _ \| ____|
+| | | |  _| | |_ | | | \___ \  | | | |    | || | | | |_) |  _|
+| |_| | |___|  _|| |_| |___) | | | | |___ | || |_| |  _ <| |___
+|____/|_____|_|   \___/|____/  | |  \____|___|____/|_| \_\_____|
+                               |_|
+
+DEFOS | CIDRE: compile CIDRs from AFRINIC, APNIC, ARIN, LACNIC and RIPENCC.
+See more: https://github.com/defos-ai/cidre
         """
     )
 
