@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 import requests
 
@@ -34,7 +36,8 @@ def sleeps(monkeypatch):
 
 
 def _url_to_registry(url: str) -> str:
-    return next(name for name, u in rir_fetcher.RIRS.items() if u == url)
+    sources = [*rir_fetcher.RIRS.items(), *rir_fetcher.MIRRORS.items()]
+    return next(name for name, u in sources if u == url)
 
 
 def test_fetch_all_registries_succeed(monkeypatch):
@@ -100,13 +103,13 @@ def test_empty_proxy_means_no_proxy(monkeypatch):
 
 
 def test_transient_failure_is_retried(monkeypatch, sleeps):
-    attempts = {"afrinic": 0}
+    attempts = {"apnic": 0}
 
     def fake_get(url, **kw):
         registry = _url_to_registry(url)
-        if registry == "afrinic":
-            attempts["afrinic"] += 1
-            if attempts["afrinic"] < 3:
+        if registry == "apnic":
+            attempts["apnic"] += 1
+            if attempts["apnic"] < 3:
                 raise requests.ConnectTimeout("slow mirror")
         return FakeResponse(SAMPLE[registry])
 
@@ -114,23 +117,23 @@ def test_transient_failure_is_retried(monkeypatch, sleeps):
 
     cidrs = RirFetcher(merge=True, proxy=None).fetch()
 
-    assert attempts["afrinic"] == 3
+    assert attempts["apnic"] == 3
     assert sleeps == list(rir_fetcher.RETRY_DELAYS[:2])
-    assert "ZA" in cidrs
+    assert "JP" in cidrs
 
 
 def test_persistent_failure_gives_up_after_all_retries(monkeypatch, sleeps):
     attempts = []
 
     def fake_get(url, **kw):
-        if _url_to_registry(url) == "afrinic":
+        if _url_to_registry(url) == "apnic":
             attempts.append(url)
             return FakeResponse("", status=503)
         return FakeResponse(SAMPLE[_url_to_registry(url)])
 
     monkeypatch.setattr(requests, "get", fake_get)
 
-    with pytest.raises(RirFetchError, match="afrinic"):
+    with pytest.raises(RirFetchError, match="apnic"):
         RirFetcher(merge=True, proxy=None).fetch()
 
     assert len(attempts) == len(rir_fetcher.RETRY_DELAYS) + 1
@@ -152,3 +155,76 @@ def test_client_errors_are_not_retried_except_rate_limit(
         RirFetcher(merge=True, proxy=None).fetch()
 
     assert bool(sleeps) is retried
+
+
+# --- mirror fallback ------------------------------------------------------
+
+
+def mirror_body(registry="afrinic", age_days=0, records=2):
+    day = datetime.now(timezone.utc) - timedelta(days=age_days)
+    return (
+        f"2|{registry}|1|{records}|00000000|{day:%Y%m%d}|00000\n"
+        "afrinic|*|ipv4|*|2|summary\n"
+        "afrinic|ZA|ipv4|41.0.0.0|256|20080101|allocated|x\n"
+        "afrinic|NG|ipv4|41.0.1.0|256|20080101|allocated|x\n"
+    )
+
+
+def serve(monkeypatch, primary, mirror):
+    """AFRINIC answers `primary`, its mirror `mirror`; others work. Returns URLs hit."""
+    hits = []
+
+    def fake_get(url, **kw):
+        if _url_to_registry(url) != "afrinic":
+            return FakeResponse(SAMPLE[_url_to_registry(url)])
+        hits.append(url)
+        answer = mirror if url == rir_fetcher.MIRRORS["afrinic"] else primary
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    return hits
+
+
+@pytest.mark.parametrize(
+    "primary",
+    [requests.ReadTimeout("slow"), FakeResponse("", 503), FakeResponse("", 404)],
+    ids=["timeout", "http-503", "http-404"],
+)
+def test_mirror_is_used_at_once_when_registry_fails(monkeypatch, sleeps, primary):
+    hits = serve(monkeypatch, primary, FakeResponse(mirror_body()))
+
+    cidrs = RirFetcher(merge=True, proxy=None).fetch()
+
+    assert "NG" in cidrs  # only the mirror has it
+    assert hits == [rir_fetcher.RIRS["afrinic"], rir_fetcher.MIRRORS["afrinic"]]
+    assert sleeps == []
+
+
+def test_mirror_is_not_used_when_registry_works(monkeypatch):
+    hits = serve(monkeypatch, FakeResponse(SAMPLE["afrinic"]), FakeResponse("bad"))
+
+    RirFetcher(merge=True, proxy=None).fetch()
+
+    assert hits == [rir_fetcher.RIRS["afrinic"]]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        mirror_body(registry="ripencc"),
+        mirror_body(age_days=rir_fetcher.MIRROR_MAX_AGE_DAYS + 2),
+        mirror_body(records=3),
+        "<html>maintenance</html>",
+        "# only a comment\n",
+    ],
+    ids=["wrong-registry", "stale", "truncated", "html", "no-header"],
+)
+def test_bad_mirror_is_rejected(monkeypatch, sleeps, body):
+    serve(monkeypatch, requests.ReadTimeout("slow"), FakeResponse(body))
+
+    with pytest.raises(RirFetchError, match="afrinic"):
+        RirFetcher(merge=True, proxy=None).fetch()
+
+    assert sleeps == list(rir_fetcher.RETRY_DELAYS)

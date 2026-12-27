@@ -6,6 +6,7 @@ import ipaddress
 import netaddr
 import collections
 
+from datetime import datetime, timezone
 from typing import Dict, List, Set
 
 from cidre.cidrs.cidr_file import is_country_code
@@ -18,12 +19,51 @@ RIRS = {
     "ripencc": "https://ftp.ripe.net/pub/stats/ripencc/delegated-ripencc-extended-latest",
 }
 
-# Pause before each retry. RIR mirrors (AFRINIC especially) fail intermittently.
+# Copies hosted by another RIR, tried when the registry's own server fails.
+# AFRINIC's server is often too slow to answer within the timeout.
+MIRRORS = {
+    "afrinic": "https://ftp.ripe.net/pub/stats/afrinic/delegated-afrinic-extended-latest",
+}
+
+# Files are published daily; an older mirrored copy means the mirror stopped syncing.
+MIRROR_MAX_AGE_DAYS = 7
+
+# Pause before each retry, once the registry and its mirror have both failed.
 RETRY_DELAYS = (5, 15, 30)
 
 
 class RirFetchError(Exception):
     """Raised when one or more RIRs could not be pulled."""
+
+
+class InvalidMirror(requests.RequestException):
+    """Raised when a mirrored file is not a complete, recent copy."""
+
+
+def check_mirror(registry: str, lines: List[str]):
+    """Check a mirrored file against its own header.
+
+    Header: version|registry|serial|records|startdate|enddate|UTCoffset
+    """
+    rows = [line for line in lines if line.strip() and not line.startswith("#")]
+    header = rows[0].split("|") if rows else []
+
+    try:
+        name, expected = header[1], int(header[3])
+        published = datetime.strptime(header[5], "%Y%m%d").date()
+    except (IndexError, ValueError):
+        raise InvalidMirror("mirror has no valid header") from None
+
+    if name != registry:
+        raise InvalidMirror(f"mirror holds {name!r} data, expected {registry!r}")
+
+    age = (datetime.now(timezone.utc).date() - published).days
+    if age > MIRROR_MAX_AGE_DAYS:
+        raise InvalidMirror(f"mirror is {age} days old")
+
+    records = sum(not row.endswith("|summary") for row in rows[1:])
+    if records != expected:
+        raise InvalidMirror(f"mirror has {records} records, expected {expected}")
 
 
 class RirFetcher:
@@ -79,35 +119,43 @@ class RirFetcher:
         self, registry: str, url: str, proxies: Dict[str, str] | None
     ) -> List[str] | None:
         attempts = len(RETRY_DELAYS) + 1
+        sources = [url]
+        if registry in MIRRORS:
+            sources.append(MIRRORS[registry])
 
         for attempt in range(1, attempts + 1):
-            try:
-                response = requests.get(url, timeout=30, proxies=proxies)
-                response.raise_for_status()
-                lines = response.text.splitlines()
-                if not lines:
-                    raise requests.RequestException(f"Empty response from {url}")
-                return lines
-            except requests.RequestException as e:
-                status = getattr(getattr(e, "response", None), "status_code", None)
-                # A client error (other than rate limiting) won't fix itself.
-                permanent = status is not None and 400 <= status < 500 and status != 429
-
-                if permanent or attempt == attempts:
-                    self.__logger.exception(
-                        f"Error pulling {registry} data (attempt {attempt}/{attempts}).",
+            for source in list(sources):
+                try:
+                    response = requests.get(source, timeout=30, proxies=proxies)
+                    response.raise_for_status()
+                    lines = response.text.splitlines()
+                    if not lines:
+                        raise requests.RequestException(f"Empty response from {source}")
+                    if source != url:
+                        check_mirror(registry, lines)
+                        self.__logger.info(f"Using the mirror of {registry}: {source}")
+                    return lines
+                except requests.RequestException as e:
+                    self.__logger.warning(
+                        f"Pulling {registry} from {source} failed "
+                        f"(attempt {attempt}/{attempts}): {type(e).__name__}: {e}",
                         extra={"registry": registry},
                     )
-                    return None
+                    status = getattr(getattr(e, "response", None), "status_code", None)
+                    # A client error (other than rate limiting) won't fix itself.
+                    if status is not None and 400 <= status < 500 and status != 429:
+                        sources.remove(source)
 
-                delay = RETRY_DELAYS[attempt - 1]
-                self.__logger.warning(
-                    f"Pulling {registry} failed ({type(e).__name__}); "
-                    f"retrying in {delay}s (attempt {attempt}/{attempts}).",
-                    extra={"registry": registry},
-                )
-                time.sleep(delay)
+            if not sources or attempt == attempts:
+                break
 
+            delay = RETRY_DELAYS[attempt - 1]
+            self.__logger.warning(f"Retrying {registry} in {delay}s.")
+            time.sleep(delay)
+
+        self.__logger.error(
+            f"Error pulling {registry} data.", extra={"registry": registry}
+        )
         return None
 
     def __convert_to_cidrs(
