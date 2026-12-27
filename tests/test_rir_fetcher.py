@@ -12,7 +12,7 @@ class FakeResponse:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise requests.HTTPError(f"{self.status_code}")
+            raise requests.HTTPError(f"{self.status_code}", response=self)
 
 
 SAMPLE = {
@@ -23,6 +23,14 @@ SAMPLE = {
     "ripencc": "ripencc|DE|ipv4|2.160.0.0|256|20100101|allocated|x\n"
     "ripencc|ZA|ipv4|5.0.0.0|256|20100101|allocated|x\n",
 }
+
+
+@pytest.fixture(autouse=True)
+def sleeps(monkeypatch):
+    """Never really wait between retries; record the delays instead."""
+    recorded = []
+    monkeypatch.setattr(rir_fetcher.time, "sleep", recorded.append)
+    return recorded
 
 
 def _url_to_registry(url: str) -> str:
@@ -89,3 +97,58 @@ def test_empty_proxy_means_no_proxy(monkeypatch):
     RirFetcher(merge=False, proxy="").fetch()
 
     assert seen and all(p is None for p in seen)
+
+
+def test_transient_failure_is_retried(monkeypatch, sleeps):
+    attempts = {"afrinic": 0}
+
+    def fake_get(url, **kw):
+        registry = _url_to_registry(url)
+        if registry == "afrinic":
+            attempts["afrinic"] += 1
+            if attempts["afrinic"] < 3:
+                raise requests.ConnectTimeout("slow mirror")
+        return FakeResponse(SAMPLE[registry])
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    cidrs = RirFetcher(merge=True, proxy=None).fetch()
+
+    assert attempts["afrinic"] == 3
+    assert sleeps == list(rir_fetcher.RETRY_DELAYS[:2])
+    assert "ZA" in cidrs
+
+
+def test_persistent_failure_gives_up_after_all_retries(monkeypatch, sleeps):
+    attempts = []
+
+    def fake_get(url, **kw):
+        if _url_to_registry(url) == "afrinic":
+            attempts.append(url)
+            return FakeResponse("", status=503)
+        return FakeResponse(SAMPLE[_url_to_registry(url)])
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    with pytest.raises(RirFetchError, match="afrinic"):
+        RirFetcher(merge=True, proxy=None).fetch()
+
+    assert len(attempts) == len(rir_fetcher.RETRY_DELAYS) + 1
+    assert sleeps == list(rir_fetcher.RETRY_DELAYS)
+
+
+@pytest.mark.parametrize("status, retried", [(404, False), (403, False), (429, True)])
+def test_client_errors_are_not_retried_except_rate_limit(
+    monkeypatch, sleeps, status, retried
+):
+    def fake_get(url, **kw):
+        if _url_to_registry(url) == "afrinic":
+            return FakeResponse("", status=status)
+        return FakeResponse(SAMPLE[_url_to_registry(url)])
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    with pytest.raises(RirFetchError):
+        RirFetcher(merge=True, proxy=None).fetch()
+
+    assert bool(sleeps) is retried

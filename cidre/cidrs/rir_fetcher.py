@@ -1,4 +1,5 @@
 import logging
+import time
 
 import requests
 import ipaddress
@@ -14,6 +15,9 @@ RIRS = {
     "lacnic": "https://ftp.lacnic.net/pub/stats/lacnic/delegated-lacnic-extended-latest",
     "ripencc": "https://ftp.ripe.net/pub/stats/ripencc/delegated-ripencc-extended-latest",
 }
+
+# Pause before each retry. RIR mirrors (AFRINIC especially) fail intermittently.
+RETRY_DELAYS = (5, 15, 30)
 
 
 class RirFetchError(Exception):
@@ -50,21 +54,14 @@ class RirFetcher:
         data = {}
         failed = []
         for registry, url in sources.items():
-            try:
-                self.__logger.info(
-                    f"Pulling IP ranges from {registry}.", extra={"registry": registry}
-                )
-                response = requests.get(url, timeout=30, proxies=proxies)
-                response.raise_for_status()
-                lines = response.text.splitlines()
-                if not lines:
-                    raise requests.RequestException(f"Empty response from {url}")
-                data[registry] = lines
-            except requests.RequestException:
-                self.__logger.exception(
-                    f"Error pulling {registry} data.", extra={"registry": registry}
-                )
+            self.__logger.info(
+                f"Pulling IP ranges from {registry}.", extra={"registry": registry}
+            )
+            lines = self.__fetch_one(registry, url, proxies)
+            if lines is None:
                 failed.append(registry)
+            else:
+                data[registry] = lines
 
         # A partial dataset would overwrite every country that also appears in the
         # registries that did respond with truncated data, so refuse to continue.
@@ -75,6 +72,41 @@ class RirFetcher:
             )
 
         return data
+
+    def __fetch_one(
+        self, registry: str, url: str, proxies: Dict[str, str] | None
+    ) -> List[str] | None:
+        attempts = len(RETRY_DELAYS) + 1
+
+        for attempt in range(1, attempts + 1):
+            try:
+                response = requests.get(url, timeout=30, proxies=proxies)
+                response.raise_for_status()
+                lines = response.text.splitlines()
+                if not lines:
+                    raise requests.RequestException(f"Empty response from {url}")
+                return lines
+            except requests.RequestException as e:
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                # A client error (other than rate limiting) won't fix itself.
+                permanent = status is not None and 400 <= status < 500 and status != 429
+
+                if permanent or attempt == attempts:
+                    self.__logger.exception(
+                        f"Error pulling {registry} data (attempt {attempt}/{attempts}).",
+                        extra={"registry": registry},
+                    )
+                    return None
+
+                delay = RETRY_DELAYS[attempt - 1]
+                self.__logger.warning(
+                    f"Pulling {registry} failed ({type(e).__name__}); "
+                    f"retrying in {delay}s (attempt {attempt}/{attempts}).",
+                    extra={"registry": registry},
+                )
+                time.sleep(delay)
+
+        return None
 
     def __convert_to_cidrs(
         self, data: Dict[str, List[str]]

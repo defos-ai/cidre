@@ -42,4 +42,12 @@ jobs:
 
       - name: Run tests
         run: |
-          pytest .
+          pytest -m "not network" .
+
+      # These download live data from the five RIRs. An outage at a registry
+      # (AFRINIC is often unreachable from GitHub runners) says nothing about
+      # the code, so a failure here is reported but doesn't fail the build.
+      - name: Run live RIR tests
+        continue-on-error: true
+        run: |
+          pytest -m network .

@@ -10,6 +10,7 @@ def test_help_output():
     assert "usage: cidre [-h] {cidr,firewall} ..." in result.stdout
 
 
+@pytest.mark.network
 def test_cidr_pull():
     result = subprocess.run(["cidre", "cidr", "pull"], capture_output=True, text=True)
     assert result.returncode == 0
@@ -20,6 +21,7 @@ def test_cidr_pull():
     assert "Pulling complete ✅" in result.stdout
 
 
+@pytest.mark.network
 def test_cidr_pull_with_merging():
     result = subprocess.run(
         ["cidre", "cidr", "pull", "--merge"],
@@ -34,6 +36,7 @@ def test_cidr_pull_with_merging():
     assert "Pulling complete ✅" in result.stdout
 
 
+@pytest.mark.network
 def test_cidr_count():
     result = subprocess.run(
         ["cidre", "cidr", "pull", "--merge"],
@@ -52,6 +55,7 @@ def test_cidr_count():
     assert "RU: " in result.stdout
 
 
+@pytest.mark.network
 @pytest.mark.skipif(
     os.environ.get("CIDRE_FIREWALL_TESTS") != "1",
     reason="Changes the host firewall and needs root; set CIDRE_FIREWALL_TESTS=1 to run.",
