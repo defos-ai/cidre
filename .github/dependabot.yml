@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # Python dependencies in requirements*.txt and setup.py.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+
+  # Keeps the commit-SHA pins in the workflows current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

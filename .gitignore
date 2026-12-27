@@ -87,3 +87,5 @@ docker-compose.override.yml
 
 # Proxy lists
 webshare.txt
+# Temporary files from atomic CIDR writes
+output/**/.*.tmp

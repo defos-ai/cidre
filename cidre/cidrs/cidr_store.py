@@ -1,9 +1,12 @@
 import os
 import logging
+import tempfile
 
 from pathlib import Path
 
-from typing import Dict, Set
+from typing import Dict, Iterable, Set
+
+from cidre.cidrs.cidr_file import IP_VERSIONS, cidr_path
 
 
 class FsCidrStore:
@@ -14,16 +17,37 @@ class FsCidrStore:
     def save(self, cidrs: Dict[str, Dict[str, Set]]):
         self.__logger.info(
             f"Saving CIDRs into {self.__base_path}/* path.",
-            extra={"base_path": {self.__base_path}},
+            extra={"base_path": str(self.__base_path)},
         )
         for cc, networks in sorted(cidrs.items()):
-            for ip_version in ["ipv4", "ipv6"]:
-                directory = self.__base_path / ip_version
-                os.makedirs(directory, exist_ok=True)
-                filename = f"{directory}/{cc.lower()}.cidr"
-                with open(filename, "w") as f:
-                    for network in networks[ip_version]:
-                        f.write(f"{network}\n")
-                        self.__logger.debug(
-                            f"Data saved to {filename}", extra={"filename": filename}
-                        )
+            for ip_version in IP_VERSIONS:
+                # cidr_path rejects anything but a two-letter code, so a crafted
+                # country field can never point outside the store.
+                filename = cidr_path(str(self.__base_path), ip_version, cc)
+                os.makedirs(filename.parent, exist_ok=True)
+                self.__write_atomically(filename, networks[ip_version])
+                self.__logger.debug(
+                    f"Data saved to {filename}", extra={"filename": str(filename)}
+                )
+
+    @staticmethod
+    def __write_atomically(filename: Path, networks: Iterable):
+        # Write to a temporary file next to the target, then swap it in, so a crash
+        # never leaves a half-written list for the firewall to apply.
+        fd, tmp_name = tempfile.mkstemp(
+            dir=filename.parent, prefix=f".{filename.name}.", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="ascii") as f:
+                for network in networks:
+                    f.write(f"{network}\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp_name, 0o644)
+            os.replace(tmp_name, filename)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except FileNotFoundError:
+                pass
+            raise

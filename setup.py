@@ -7,7 +7,7 @@ setup(
     name="cidre_cli",
     version="2.1.3",
     packages=find_packages(exclude=["tests", "tests.*"]),
-    install_requires=["netaddr==1.3.0", "requests==2.32.4"],
+    install_requires=["netaddr>=1.3.0,<2", "requests>=2.33.0,<3"],
     entry_points={
         "console_scripts": [
             "cidre=cidre.cli:main",
@@ -24,5 +24,5 @@ setup(
         "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
     ],
-    python_requires=">=3.6",
+    python_requires=">=3.10",
 )

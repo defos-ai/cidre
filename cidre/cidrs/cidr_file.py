@@ -10,10 +10,15 @@ class InvalidCidrFile(ValueError):
     """Raised when a CIDR file holds something other than CIDRs of its IP version."""
 
 
+def is_country_code(value: str) -> bool:
+    """Two ASCII letters, nothing else: safe to use as a file name."""
+    return len(value) == 2 and value.isascii() and value.isalpha()
+
+
 def cidr_path(base_folder: str, ip_version: str, country_code: str) -> Path:
     if ip_version not in IP_VERSIONS:
         raise ValueError(f"Unknown IP version: {ip_version}")
-    if not (len(country_code) == 2 and country_code.isalpha() and country_code.isascii()):
+    if not is_country_code(country_code):
         raise ValueError(f"Invalid country code: {country_code!r}")
 
     return Path(base_folder) / ip_version / f"{country_code.lower()}.cidr"

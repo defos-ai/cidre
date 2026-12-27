@@ -8,6 +8,8 @@ import collections
 
 from typing import Dict, List, Set
 
+from cidre.cidrs.cidr_file import is_country_code
+
 RIRS = {
     "afrinic": "https://ftp.afrinic.net/pub/stats/afrinic/delegated-afrinic-extended-latest",
     "apnic": "https://ftp.apnic.net/pub/stats/apnic/delegated-apnic-extended-latest",
@@ -115,6 +117,7 @@ class RirFetcher:
         self.__logger.info("Compliling pulled IP ranges into CIDRs.")
 
         country_cidrs = collections.defaultdict(lambda: {"ipv4": set(), "ipv6": set()})
+        invalid_codes = set()
 
         for _, lines in data.items():
             for line in lines:
@@ -126,6 +129,12 @@ class RirFetcher:
 
                 if status != "allocated" and status != "assigned":
                     continue
+
+                # The country code becomes a file name, so never trust it as-is.
+                if not is_country_code(cc):
+                    invalid_codes.add(cc)
+                    continue
+                cc = cc.upper()
 
                 try:
                     count = int(value)
@@ -143,6 +152,13 @@ class RirFetcher:
                         country_cidrs[cc]["ipv6"].update(cidr_blocks)
                 except ValueError:
                     continue
+
+        if invalid_codes:
+            shown = ", ".join(sorted(repr(c) for c in invalid_codes)[:5])
+            self.__logger.warning(
+                f"Skipped records with {len(invalid_codes)} invalid country "
+                f"code(s): {shown}"
+            )
 
         return country_cidrs
 

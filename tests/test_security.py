@@ -208,3 +208,65 @@ def test_proxy_url_rejects_invalid_without_leaking(value):
         cli.proxy_url(value)
     assert "secretpass" not in str(excinfo.value)
     assert value not in str(excinfo.value)
+
+
+# --- registry data → store ------------------------------------------------
+
+from cidre.cidrs import rir_fetcher as _rir_fetcher
+from cidre.cidrs.cidr_store import FsCidrStore
+
+
+@pytest.mark.parametrize("cc", ["../../tmp/pwned", "..", "x/y", "", "ZZZ", "Z1", "É1"])
+def test_store_refuses_unsafe_country_codes(tmp_path, cc):
+    store = tmp_path / "store"
+    with pytest.raises(ValueError):
+        FsCidrStore(str(store)).save({cc: {"ipv4": ["1.2.3.0/24"], "ipv6": []}})
+    # Nothing was written anywhere under tmp_path except (maybe) empty folders.
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
+def test_fetcher_skips_records_with_unsafe_country_codes(monkeypatch, caplog):
+    import requests
+
+    body = (
+        "x|ZA|ipv4|41.0.0.0|256|20080101|allocated|x\n"
+        "x|../../etc/cron.d/x|ipv4|5.0.0.0|256|20080101|allocated|x\n"
+        "x||ipv4|6.0.0.0|256|20080101|assigned|x\n"
+        "x|za|ipv4|7.0.0.0|256|20080101|assigned|x\n"
+    )
+
+    class Resp:
+        text = body
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(requests, "get", lambda url, **kw: Resp())
+
+    cidrs = _rir_fetcher.RirFetcher(merge=True, proxy=None).fetch()
+
+    assert set(cidrs) == {"ZA"}  # lower-case "za" is normalised, not dropped
+    assert [str(c) for c in cidrs["ZA"]["ipv4"]] == ["7.0.0.0/24", "41.0.0.0/24"]
+    assert "invalid country code" in caplog.text
+
+
+def test_store_writes_atomically(tmp_path, monkeypatch):
+    store = FsCidrStore(str(tmp_path))
+    store.save({"ZA": {"ipv4": ["41.0.0.0/24"], "ipv6": ["2c0f::/16"]}})
+    target = tmp_path / "ipv4" / "za.cidr"
+    assert target.read_text() == "41.0.0.0/24\n"
+
+    class Boom(Exception):
+        pass
+
+    def exploding():
+        yield "41.0.0.0/24"
+        raise Boom()
+
+    with pytest.raises(Boom):
+        store.save({"ZA": {"ipv4": exploding(), "ipv6": []}})
+
+    # The old file is intact and no temporary file is left behind.
+    assert target.read_text() == "41.0.0.0/24\n"
+    assert sorted(p.name for p in (tmp_path / "ipv4").iterdir()) == ["za.cidr"]
