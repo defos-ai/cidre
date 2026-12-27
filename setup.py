@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="cidre_cli",
-    version="2.1.3",
+    version="2.1.4",
     packages=find_packages(exclude=["tests", "tests.*"]),
     install_requires=["netaddr>=1.3.0,<2", "requests>=2.33.0,<3"],
     entry_points={
